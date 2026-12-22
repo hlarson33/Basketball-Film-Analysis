@@ -1,0 +1,6 @@
+# Install after CUDA-enabled PyTorch and matching torchvision.
+numpy
+opencv-python
+ultralytics
+pytest
+ruff

@@ -19,3 +19,24 @@ __pycache__/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Private footage, local databases, generated files and credentials
+/data/
+/outputs/
+/runs/
+/models/
+/.env.*
+!.env.example
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.m4v
+*.webm
+*.onnx
+*.engine
+*.sqlite*
+*.db
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
