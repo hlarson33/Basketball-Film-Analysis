@@ -1,8 +1,9 @@
-"""Annotate up to 300 shooting drill frames. Press Q to finish early."""
+"""Annotate up to 1200 game frames. Press Q to finish early."""
 
 from pathlib import Path
 
 import cv2
+import math
 from ultralytics import YOLO
 
 
@@ -12,16 +13,16 @@ def main() -> None:
 
     # The reader gets images (frames) from the original video.
     # The writer will combine the marked-up frames into a new video.
-    video = cv2.VideoCapture("data/raw/shooting_drill.mp4")
+    video = cv2.VideoCapture("data/raw/game_edited.mp4")
     writer = cv2.VideoWriter()
 
-    # Count all processed frames and the subset where YOLO found a ball.
+    # Count all frames and those with at least one ball that passes our filter.
     frame_count = 0
     ball_detected_frames = 0
 
     try:
         if not video.isOpened():
-            raise FileNotFoundError("Could not open shooting_drill.mp4")
+            raise FileNotFoundError("Could not open game_edited.mp4")
 
         # FPS tells us how many frames play each second. OpenCV gives us
         # decimal numbers, so convert the pixel dimensions to whole numbers.
@@ -31,7 +32,7 @@ def main() -> None:
         print(f"Video: {width} x {height} at {fps:g} FPS")
 
         # Create the outputs folder if it doesn't already exist.
-        output_path = Path("outputs/shooting_drill_annotated.mp4")
+        output_path = Path("outputs/game_filtered.mp4")
         output_path.parent.mkdir(exist_ok=True)
 
         # A codec tells OpenCV how to compress the frames for the MP4 file.
@@ -40,7 +41,7 @@ def main() -> None:
         if not writer.open(str(output_path), codec, fps, (width, height)):
             raise OSError(f"Could not open video writer for {output_path}")
 
-        while frame_count < 300:
+        while frame_count < 1200:
             # Read one frame at a time. Stop if the video ends or a read fails.
             success, frame = video.read()
             if not success:
@@ -48,13 +49,17 @@ def main() -> None:
 
             frame_count += 1
 
-            # Ask YOLO to find people (0) and sports balls (32) in this frame.
-            # imgsz sets the target image size for detection. conf filters
-            # out predictions with a confidence score below 0.25.
-            results = model(frame, imgsz=1280, conf=0.25, classes=[0, 32], verbose=False)
+            # ByteTrack links people (0) and sports balls (32) across frames.
+            # Our shape filter below only applies to the balls.
+            results = model(
+    frame,
+    imgsz=1280,
+    conf=0.10,
+    classes=[0, 32],
+    verbose=False
+)
 
-            # We sent one image, so its result is the first one (index 0).
-            # plot() draws boxes, labels and confidence scores on a copy.
+            # plot() shows every returned box. Only accepted balls get red dots.
             annotated_frame = results[0].plot()
 
             # Start fresh each frame. A ball seen earlier might be gone now.
@@ -65,13 +70,23 @@ def main() -> None:
                 if int(box.cls.item()) != 32:
                     continue
 
-                ball_detected = True
-
                 # The box runs from the top-left corner (x1, y1) to the
                 # bottom-right corner (x2, y2). These distances are in pixels.
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
                 box_width = x2 - x1
                 box_height = y2 - y1
+
+                # Skip invalid boxes before dividing by their height.
+                if box_height <= 0:
+                    continue
+
+                # A round ball should fit in a roughly square box (ratio 1).
+                # Skip boxes that are too narrow or too wide.
+                aspect_ratio = box_width / box_height
+                if not 0.6 <= aspect_ratio <= 1.5:
+                    continue
+
+                ball_detected = True
 
                 # Move halfway right and halfway down from the top-left corner.
                 # Round to the nearest pixel so OpenCV can draw the dot.
@@ -108,7 +123,7 @@ def main() -> None:
     print(f"Frames processed: {frame_count}")
     print(f"Frames with a detected ball: {ball_detected_frames}")
     # Only divide if we processed at least one frame. Coverage tells us how
-    # often YOLO reported a ball. We'd need manual labels to check accuracy.
+    # often a ball passed our filter. We'd need manual labels to check accuracy.
     if frame_count:
         coverage = ball_detected_frames / frame_count * 100
         print(f"Detection coverage: {coverage:.2f}%")
