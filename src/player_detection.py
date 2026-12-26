@@ -1,9 +1,8 @@
 """Annotate up to 1200 game frames. Press Q to finish early."""
-
+import math
 from pathlib import Path
 
 import cv2
-import math
 from ultralytics import YOLO
 
 
@@ -32,7 +31,7 @@ def main() -> None:
         print(f"Video: {width} x {height} at {fps:g} FPS")
 
         # Create the outputs folder if it doesn't already exist.
-        output_path = Path("outputs/game_filtered.mp4")
+        output_path = Path("outputs/game_nearest_neighbor.mp4")
         output_path.parent.mkdir(exist_ok=True)
 
         # A codec tells OpenCV how to compress the frames for the MP4 file.
@@ -41,6 +40,8 @@ def main() -> None:
         if not writer.open(str(output_path), codec, fps, (width, height)):
             raise OSError(f"Could not open video writer for {output_path}")
 
+        # Keep the last selected center even when a frame has no candidates.
+        previous_ball: tuple[int, int] | None = None
         while frame_count < 1200:
             # Read one frame at a time. Stop if the video ends or a read fails.
             success, frame = video.read()
@@ -49,24 +50,22 @@ def main() -> None:
 
             frame_count += 1
 
-            # ByteTrack links people (0) and sports balls (32) across frames.
-            # Our shape filter below only applies to the balls.
+            # Detect people (0) and sports balls (32) in this frame.
             results = model(
-    frame,
-    imgsz=1280,
-    conf=0.10,
-    classes=[0, 32],
-    verbose=False
-)
+                frame,
+                imgsz=1280,
+                conf=0.10,
+                classes=[0, 32],
+                verbose=False,
+            )
 
-            # plot() shows every returned box. Only accepted balls get red dots.
+            # Keep YOLO's boxes visible while we collect candidates.
             annotated_frame = results[0].plot()
 
             # Start fresh each frame. A ball seen earlier might be gone now.
-            ball_detected = False
+            ball_candidates: list[tuple[int, int, float]] = []
             for box in results[0].boxes:
                 # YOLO class 32 is "sports ball", treated as a basketball here.
-                # Skip people here so only balls get red dots.
                 if int(box.cls.item()) != 32:
                     continue
 
@@ -86,19 +85,28 @@ def main() -> None:
                 if not 0.6 <= aspect_ratio <= 1.5:
                     continue
 
-                ball_detected = True
-
                 # Move halfway right and halfway down from the top-left corner.
-                # Round to the nearest pixel so OpenCV can draw the dot.
                 center_x = round(x1 + box_width / 2)
                 center_y = round(y1 + box_height / 2)
+                confidence = float(box.conf.item())
+                ball_candidates.append((center_x, center_y, confidence))
 
-                # OpenCV uses blue, green, red order, so (0, 0, 255) is red.
-                # The radius is 5 pixels and -1 fills the circle.
-                cv2.circle(annotated_frame, (center_x, center_y), 5, (0, 0, 255), -1)
+            best_ball = None
+            if ball_candidates:
+                if previous_ball is None:
+                    best_ball = max(ball_candidates, key=lambda ball: ball[2])
+                else:
+                    # Compare straight-line distances in pixels from the last center.
+                    prev_x, prev_y = previous_ball
+                    best_ball = min(
+                        ball_candidates,
+                        key=lambda ball: math.hypot(ball[0] - prev_x, ball[1] - prev_y),
+                    )
 
-            # Count once after checking every box, even if we drew several dots.
-            if ball_detected:
+            if best_ball is not None:
+                center_x, center_y, confidence = best_ball
+                previous_ball = (center_x, center_y)
+                cv2.circle(annotated_frame, previous_ball, 5, (0, 0, 255), -1)
                 ball_detected_frames += 1
 
             # Draw the frame number near the top left before saving and showing it.
